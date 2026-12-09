@@ -1,0 +1,695 @@
+---
+title: "Assignment 3"
+author: 'Dawson Conlon UCID: 30310916'
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+#set decimal places
+options(scipen = 999)
+
+#import libs
+library(ggplot2)
+library(GGally)
+library(car)
+library(lmtest)
+library(mctest)
+library(MASS)
+library(caTools)
+library(pROC)
+```
+
+# Problem 1
+
+### A)
+
+I am going to investigate the pairwise scatter plots and correlation first
+
+```{r}
+#load data
+water = read.csv("https://raw.githubusercontent.com/Statman44/Data602/refs/heads/main/water.csv")
+
+#load data into a dataframe
+df.water = data.frame(water)
+
+#make model
+water.model = lm(USAGE ~ (PROD + TEMP + HOUR + (PROD * TEMP) + (PROD * HOUR)), df.water)
+
+#make pairwise plot
+waterdata = data.frame(USAGE = df.water$USAGE, 
+                       PROD = df.water$PROD, 
+                       TEMP = df.water$TEMP,
+                       HOUR = df.water$HOUR)
+
+ggpairs(waterdata)
+```
+
+Based on the graph above, no two predictors have a correlation that is greater than 0.8 with the highest observed being PROD and HOUR at -0.608.
+
+I will now look into multicollinearity.
+
+```{r}
+#calc VIF
+imcdiag(water.model, method = "VIF")
+```
+
+Based on the output of VIF, there is multicollinearity detected with PROD being greater than 5 as well as HOUR but, those predictors also have interaction terms in the model. The interaction terms trump the multicollinearity VIF calculations as the interactions are likely contributing to the detected multicollinearity. Even though there is multicollinearity detected in the model it is not of concern as it is likely based on interaction terms.
+
+### B)
+
+Testing equal variance
+
+$$
+H_O: \text{USAGE has equal varience within the model}
+$$
+
+$$
+H_A: \text{USAGE does not equal varience within the model}
+$$
+
+```{r}
+#bp test
+bptest(water.model)
+```
+
+$$
+P-value = 0.8484
+$$
+
+Based on the data above with a p-value that is greater than 0.05 one can fail to reject the HO (USAGE has equal variance within the model). This leads one to conclude that there is no evidence of non-constant error.
+
+### C)
+
+Testing for normality
+
+$$
+H_O: \text{The data is normally distributed}
+$$
+
+$$
+H_A: \text{The data is not normally distributed}
+$$
+
+```{r}
+#shapiro wilk test
+shapiro.test(residuals(water.model))
+
+#histogram
+ggplot(df.water, aes(residuals(water.model), y = after_stat(density))) +
+  geom_histogram(col = 'coral') + 
+  xlab("Residuals") +
+  ylab("Density") +
+  ggtitle("Desnity Scale Histogram For Resiuduals")
+
+#normal probability plot
+ggplot(df.water, aes(sample = water.model$residuals)) +
+  stat_qq(col = 'blue') +
+  stat_qq_line(col = 'brown') +
+  ggtitle("Quantile-Quantile Normal Plot")
+```
+
+$$
+P-value \approx0
+$$
+
+Based on the data above with a p-value that is less than 0.05 one can reject the HO (the data is normally distributed). This leads one to conclude that the data is not normally distributed. This is further supported with the density scale histogram which does not look normally distributed. As well as the normally probability plot which does not have an equal scatter above and below the line indicating non normality.
+
+### D)
+
+```{r}
+#residual plot
+ggplot(water.model, aes(x=.fitted,
+                        y=.resid)) +
+  geom_point(col = 'purple') +
+  geom_hline(yintercept = 0) +
+  geom_smooth(col = 'black') +
+  
+  xlab("Fitted Values") +
+  ylab("Residuals") +
+  ggtitle("Residual Plot")
+```
+
+Based on the graph above the smooth line is approximately flat, there is slight deviation but not enough to confidently say the line is not approximately flat. Therefore, the model does not appears to be an issue with linearity in the model.
+
+### E)
+
+```{r}
+#cooks plot
+plot(water.model, which = c(4))
+
+#see if any points are greater than 1
+summary(cooks.distance(water.model) > 1)
+
+#residual vs leverage plot
+plot(water.model, which = 5)
+
+#largest cooks
+cooks = cooks.distance(water.model)
+max(cooks)
+which.max(cooks)
+```
+
+Based on the data above there is no cooks distance observed that is greater than 1. The largest cooks distance observed is 0.289 with an ID of 163. This can be seen in the residual vs leverage plot where no data point is above the cooks distance line of 1 and data point 163 is the largest observed cooks distance and is below 0.5.
+
+### F)
+
+The assumptions that seem reasonable are multicolinarity because of the interactions, equal variance because of the large P-value in the Breusch-Pagan test and linearity as per the approximately flat line in the residual plot.
+
+The assumptions that are of concern would be normality as per the small P value in the Shapiro-Wilk normality test and the normal probability plot. This could be addressed by taking a box cox transformation of the model, this would be done by finding the best lambda and then raising USAGE to the power of that lambda to get the box cox transformed model. One would have to re run the normality test after the transformation to confirm if normality is present.
+
+I will perform a box cox transformation and retest normality and equal variance
+
+```{r}
+#find best lamda
+bc = boxcox(water.model, lamda = seq(-1, 1, 0.01) )
+best = bc$x[which.max(bc$y)]
+best
+```
+
+The best lambda appears to be 0.75, I will now transform the model.
+
+```{r}
+#make transformed model
+water.transformed = lm(((USAGE^(0.75) - 1)/ (0.75) ~ PROD + TEMP + HOUR + (PROD * TEMP) + (PROD * HOUR)), df.water)
+```
+
+Breusch-Pagan test
+
+$$
+H_O: \text{USAGE has equal varience within the model}
+$$
+
+$$
+H_A: \text{USAGE does not equal varience within the model}
+$$
+
+```{r}
+#retest equal varience
+bptest(water.transformed)
+```
+
+$$
+P-value = 0.9083
+$$
+
+Based on the data above with a P-value that is greater than 0.05 one can fail to reject the HO (USAGE has equal variance within the model). This leads one to conclude that USAGE does have equal varience within the model.
+
+Shapiro-Wilk normality test
+
+$$
+H_O: \text{The data is normally distributed}
+$$
+
+$$
+H_A: \text{The data is not normally distributed}
+$$
+
+```{r}
+shapiro.test(residuals(water.transformed))
+```
+
+$$
+P-value \approx0
+$$
+
+Based on the data above with a p-value that is less than 0.05 one can reject the HO (the data is normally distributed). This leads one to conclude that the data is not normally distributed.
+
+The transformation did not solve the normality issue within the data.
+
+# Problem 2
+
+### A)
+
+```{r}
+#load data
+KBI=read.csv("https://raw.githubusercontent.com/Statman44/Data602/refs/heads/main/KBI.csv", header = TRUE)
+
+#create model
+model = lm(BURDEN~(CGDUR+ MEM +SOCIALSU) , data=KBI)
+```
+
+normality check
+
+$$
+H_O: \text{The data is normally distributed}
+$$
+
+$$
+H_A: \text{The data is not normally distributed}
+$$
+
+```{r}
+#shaprio test
+shapiro.test(residuals(model))
+```
+
+$$
+P-value = 0.2716
+$$
+
+Based on the data above with a p-value that is greater than 0.05 one can fail to reject the HO (the data is normally distributed). This leads one to conclude that the data is normally distributed.
+
+Equal variance check
+
+$$
+H_O: \text{BURDEN has equal varience within the model}
+$$
+
+$$
+H_A: \text{BURDEN does not equal varience within the model}
+$$
+
+```{r}
+#Breusch-Pagan test
+bptest(model)
+```
+
+Based on the data above with a P-value that is greater than 0.05 one can fail to reject the HO (BURDEN has equal variance within the model). This leads one to conclude that BURDEN does have equal variance within the model.
+
+multicolinarity check
+
+```{r}
+#calc VIF
+imcdiag(model, method = "VIF")
+```
+
+There is no multicollinearity detected.
+
+Linearity check
+
+```{r}
+#make pairwise plot
+data2 = data.frame(CGDUR = KBI$CGDUR, 
+                       MEM = KBI$MEM, 
+                       SOCIALSU = KBI$SOCIALSU)
+
+ggpairs(data2)
+```
+
+No correlation are greater than 0.8 and the graph does not suggest linearity is violated.
+
+### B)
+
+High leverage variables
+
+```{r}
+#find high leverage values
+lev = hatvalues(model)
+p = length((coef(model)))
+n = nrow(KBI)
+outlire = lev[lev>(3*p/n)]
+outlire
+
+#make leverage plot
+plot(1:n, lev, main = 'High Leverage Points in KBI Data', xlab = 'Observations', ylab = 'Leverage Value')
+abline(h=2*p/n, lty = 2)
+abline(h=3*p/n,lty=1,col='red')
+
+#create new data frame without high leverage points
+kbi.new = KBI[lev <=3*p/n,]
+```
+
+The data points (ID 58 and ID 71) have higher leverage and could potentially be outlires.
+
+### C)
+
+```{r}
+#fit new model
+kbi.model2 = lm(BURDEN~(CGDUR+ MEM +SOCIALSU) , data=kbi.new)
+
+#get new summary stats
+summary(kbi.model2)
+```
+
+The new model shows statistical relivance in all of its predictors.
+
+[Original model]{.underline}
+
+RSE = 15.25
+
+Adjusted R squared = 0.4222
+
+Breusch-Pagan test Pvalue = 0.5681
+
+Shapiro-Wilk normality test Pvalue = 0.2716
+
+Model without high leverage values
+
+RSE = 15.19
+
+Adjusted R squared = 0.43
+
+Breusch-Pagan test Pvalue = 0.6704
+
+Shapiro-Wilk normality test Pvalue = 0.4806
+
+The model wihtout the high leverage points has a larger adjusted R squared and a smaller RSE meaning it can explain more variation in BURDEN with less error between predicted and actual values. The normality and equal variance P values also became larger in the model without the high leverage points. Overall removing the high leverage data points improved the model.
+
+# Problem 3
+
+```{r}
+WCGS = read.csv("https://raw.githubusercontent.com/MAminghafari/Courses/refs/heads/main/CLEANEDWCGS",stringsAsFactors = FALSE)
+
+dim(WCGS)
+
+str(WCGS)
+
+table(WCGS$chd)
+```
+
+```{r}
+#split the data
+set.seed(123)
+split <- sample.split(WCGS$chd, SplitRatio = 0.7)
+trainSet <- subset(WCGS, split == TRUE)
+testSet <-  subset(WCGS, split == FALSE)
+
+# Checking the distribution of chd in both sets
+table(trainSet$chd)
+
+table(testSet$chd)
+```
+
+### A)
+
+```{r}
+#fit traning data
+logisticModel <- glm(chd ~ age + sbp + dbp +  chol + ncigs + time +  bmi + factor(dibpat), data = trainSet, family = binomial())
+
+summary(logisticModel)
+```
+
+Variables and there P-values that are greater than 0.1
+
+dbp: 0.4644
+
+bmi: 0.1586
+
+These variables have a P value that is greater than 0.1 and therefore show no statistical relevance to the model.
+
+### B)
+
+Removing the statistically insignificant variables and re-fit with train set
+
+```{r}
+#fit traning data
+logisticModel.reduced <- glm(chd ~ age + sbp +  chol + ncigs + time + factor(dibpat), data = trainSet, family = binomial())
+
+summary(logisticModel.reduced)
+```
+
+All of the variables have P values that are less than 0.1 and show statistical relevance.
+
+Logit model:
+
+$$
+\begin{aligned}
+\text{logit}(\hat{p}) = \ln\left(\frac{\hat{p}}{1-\hat{p}}\right) = &-6.5711 + 0.0634\,\text{age} + 0.0115\,\text{sbp} + 0.0109\,\text{chol} \\
+&+ 0.0114\,\text{ncigs} - 0.00145\,\text{time} + 0.4792\,\text{dibpat}_1
+\end{aligned}
+$$
+
+Logistic model:
+
+$$
+\hat{p} = \frac{e^{-6.5711 + 0.0634\,\text{age} + 0.0115\,\text{sbp} + 0.0109\,\text{chol} + 0.0114\,\text{ncigs} - 0.00145\,\text{time} + 0.4792\,\text{dibpat}_1}}{1 + e^{-6.5711 + 0.0634\,\text{age} + 0.0115\,\text{sbp} + 0.0109\,\text{chol} + 0.0114\,\text{ncigs} - 0.00145\,\text{time} + 0.4792\,\text{dibpat}_1}}
+$$
+
+### C)
+
+```{r}
+newdata = data.frame(age = 44,
+                     ncigs = 0,
+                     sbp = 150,
+                     chol = 300,
+                     time = 1050,
+                     dibpat = 1)
+predict(logisticModel.reduced, newdata, type = 'response')
+```
+
+The probability of CHD for a 44-year-old man who does not smoke, has systolic blood pressure of 150 mm Hg and cholesterol of 300 mg/100 ml, has follow-up time of 1050 days, and has Type A behavior is 0.5436.
+
+### D)
+
+```{r}
+probabilities <- predict(logisticModel.reduced, newdata = testSet, type = "response")
+predictedClasses <- ifelse(probabilities > 0.3, 1, 0)
+
+actualClasses <- testSet$chd
+table(predictedClasses,actualClasses)
+
+misclassificationRate <- mean(predictedClasses != actualClasses)
+accuracy <- 1 - misclassificationRate
+
+cat("Misclassification Rate:", misclassificationRate, "\n")
+
+cat("Accuracy:", accuracy, "\n")
+```
+
+Based on the data above, the model correctly classified 872 test observations: 837 true negatives and 35 true positive. The model misclassified 71 observations: 29 false posotives and 42 false negatives.
+
+### E)
+
+prob1 = predict(logisticModel.reduced, newdata = testSet, type = c('response'))
+
+roc1 = roc(testSet\$chd, prob1)
+
+plot(roc1)
+
+auc(roc1)
+
+```{r}
+prob1 = predict(logisticModel.reduced, newdata = testSet, type = c('response'))
+roc1 = roc(testSet$chd, prob1)
+plot(roc1)
+auc(roc1)
+```
+
+Based on the data above with a AUC of 0.9163 the model has the ability to seperate a desirable outcome (yes to Coronary heart disease event) from a undesirable outcome (no to Coronary heart disease event) with a probability of 91.63%, therefore the model is very good at distinguish between patients with and without CHD.
+
+# Problem 4
+
+```{r}
+#load data
+titanic = read.csv("https://raw.githubusercontent.com/Statman44/Data602/refs/heads/main/titanic.csv")
+
+df = data.frame(titanic)
+
+
+#make logistic model
+titanic.model = glm(Survived ~ (factor(Pclass) + factor(Sex) + Age), titanic, family = 'binomial')
+
+#get summary stats
+summary(titanic.model)
+```
+
+$$
+H_O: \text{The probability of survival does not depend on age}
+$$
+
+$$
+H_A: \text{The probability of survival does depend on age}
+$$
+
+$$
+P-value = 0.4600
+$$
+
+Based on the data above with a P value that is greater than 0.05 one can fail to reject the HO (probability of survival does not depend on age). This leads one to conclude that the probability fo survival does not depend on age and age should be dropped from the model.
+
+The probability of survival does depend on Pclass and Sex .
+
+### B)
+
+$$
+\begin{aligned}
+H_0: p &= \frac{e^{\beta_0 + \beta_1 X_{Pclass2,i} + \beta_2 X_{Pclass3,i} + \beta_3 X_{male,i}}}{1 + e^{\beta_0 + \beta_1 X_{Pclass2,i} + \beta_2 X_{Pclass3,i} + \beta_3 X_{male,i}}} \longrightarrow \beta_4 = 0 \ \ \text{(probability of survival does not depend on age)} \\[10pt]
+H_A: p &= \frac{e^{\beta_0 + \beta_1 X_{Pclass2,i} + \beta_2 X_{Pclass3,i} + \beta_3 X_{male,i} + \beta_4 X_{Age,i}}}{1 + e^{\beta_0 + \beta_1 X_{Pclass2,i} + \beta_2 X_{Pclass3,i} + \beta_3 X_{male,i} + \beta_4 X_{Age,i}}} \longrightarrow \beta_4 \neq 0 \ \ \text{(probability of survival depends on age)}
+\end{aligned}
+$$
+
+```{r}
+#make model without age 
+titanic.model.reduced = glm(Survived ~ (factor(Pclass) + factor(Sex)), titanic, family = 'binomial')
+
+#use anova to compare models
+anova(titanic.model, titanic.model.reduced)
+```
+
+$$
+P-value = 0.4601
+$$
+
+Based on the data above, with a P-value that is greater than 0.05 one can fail to reject the HO (probability of survival does not depends on age). This leads one to conclude that the probability of survival does not depends on age and the model without age is more statistically relevant.
+
+### C)
+
+```{r}
+#get summary stats on educed model
+summary(titanic.model.reduced)
+```
+
+$$
+X_{Pclass2} = \begin{cases} 1 & \text{if 2nd class} \\ 0 & \text{otherwise} \end{cases}
+\qquad
+X_{Pclass3} = \begin{cases} 1 & \text{if 3rd class} \\ 0 & \text{otherwise} \end{cases}
+\qquad
+X_{male} = \begin{cases} 1 & \text{if male} \\ 0 & \text{if female} \end{cases}
+$$
+
+Fitted logit model:
+
+$$
+\text{logit}(\hat{p}) = \ln\left(\frac{\hat{p}}{1-\hat{p}}\right) = 2.2971 - 0.8380\,X_{Pclass2} - 1.9055\,X_{Pclass3} - 2.6419\,X_{male}
+$$
+
+Fitted logistic model:
+
+$$
+\hat{p} = \frac{e^{2.2971 - 0.8380\,X_{Pclass2} - 1.9055\,X_{Pclass3} - 2.6419\,X_{male}}}{1 + e^{2.2971 - 0.8380\,X_{Pclass2} - 1.9055\,X_{Pclass3} - 2.6419\,X_{male}}}
+$$
+
+### D)
+
+```{r}
+#AUC curve
+prob1 = predict(titanic.model.reduced,type = c('response'))
+roc1 = roc(df$Survived, prob1)
+plot(roc1)
+auc(roc1)
+```
+
+AIC: 834.89
+
+AUC: 0.8328
+
+### E)
+
+```{r}
+#make interaction model
+int.model = glm(Survived ~ (factor(Pclass) + factor(Sex) + (factor(Pclass) * factor(Sex))), titanic, family = 'binomial')
+
+anova(titanic.model.reduced, int.model)
+```
+
+$$
+\begin{aligned}
+H_0&: \beta_4 = \beta_5 = 0 \quad \text{(probability of survival does not depend on the interaction between class and sex)} \\
+H_A&: \text{at least one } \beta_j \neq 0, \ j = 4, 5 \quad \text{(probability of survival depends on the interaction between class and sex)}
+\end{aligned}
+$$
+
+Based on the data above with a P-value that is less than 0.05 one can reject the HO (probability of survival depends on the interaction between class and sex.) This leads on to conclude that the interaction term between class and sex is statistically relevant and should be maintained in the final model.
+
+Fitted logit model:
+
+$$
+\begin{aligned}
+\text{logit}(\hat{p}) = \ln\left(\frac{\hat{p}}{1-\hat{p}}\right) = \ &3.4122 - 0.9555\,X_{Pclass2} - 3.4122\,X_{Pclass3} - 3.9494\,X_{male} \\
+&- 0.1850\,X_{Pclass2}X_{male} + 2.0958\,X_{Pclass3}X_{male}
+\end{aligned}
+$$
+
+### F)
+
+$$
+\begin{aligned}
+\text{Female: } \text{logit}(\hat{p}) &= 3.4122 - 0.9555 = 2.4567 \\
+\text{Male: } \text{logit}(\hat{p}) &= 3.4122 - 0.9555 - 3.9494 - 0.1850
+\end{aligned}
+$$
+
+### G)
+
+```{r}
+#roc curve
+prob1 = predict(int.model, type = c('response'))
+roc1 = roc(df$Survived, prob1)
+plot(roc1)
+auc(roc1)
+```
+
+interaction model
+
+AIC = 810.1
+
+AUC: 0.8328
+
+Non interaction model
+
+AIC: 834.89
+
+AUC: 0.8328
+
+The model with the interaction has a smaller AIC but the same AUC as the model without the interaction.
+
+### H)
+
+```{r}
+newdata = data.frame(Sex = 'male',
+                     Pclass = 3,
+                     Age = 35
+                     )
+predict(int.model, newdata, type = 'response')
+```
+
+Based on the data above the probability of survival for a 35-year-old man holding a third-class ticket is 13.54%.
+
+### I)
+
+The assumptions that apply to the model and should be checked include, equal variance, normality and multicolinarity.
+
+Equal variance
+
+```{r}
+bptest(int.model)
+```
+
+$$
+H_O: \text{Survival has equal varience within the model}
+$$
+
+$$
+H_A: \text{Survival does not equal varience within the model}
+$$
+
+$$
+P-value \approx0
+$$
+
+Based on the data above with a P-value that is less than 0.05 one can reject the HO (Survival has equal variance within the model). This leads one to conclude that Survival does not have equal variance within the model.
+
+Normality
+
+```{r}
+shapiro.test(residuals(int.model))
+```
+
+$$
+H_O: \text{The data is normally distributed}
+$$
+
+$$
+H_A: \text{The data is not normally distributed}
+$$
+
+$$
+P-value \approx0
+$$
+
+Based on the data above with a Pvalue that is less than 0.05 one can reject the HO (The data is normally distributed). This leads one to conclude that the data is not normally distributed.
+
+Multicolinairty
+
+```{r}
+imcdiag(int.model, method = "VIF")
+```
+
+Based on the data above multicolinarity is not detected within the model. The interaction Pclass 3 and Sex male does have a VIF greater than 5 but as it is a interaction it is not of concern.
+
+A linearity in the Logit check is not needed as all predictors are categorical and either take on the values of 0 and 1. The only continuous predictor age was removed so the linearity check is not needed.
